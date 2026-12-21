@@ -1,0 +1,7 @@
+@"
+# Ignore raw dataset files
+/data/raw/*
+
+# Keep placeholder file
+!/data/raw/.gitkeep
+"@ | Set-Content .gitignore
