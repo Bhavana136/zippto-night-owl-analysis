@@ -1,7 +1,18 @@
-@"
-# Ignore raw dataset files
-/data/raw/*
+# Python
+venv/
+__pycache__/
+*.pyc
 
-# Keep placeholder file
+# Jupyter
+.ipynb_checkpoints/
+
+# Ignore raw datasets
+/data/raw/*
 !/data/raw/.gitkeep
-"@ | Set-Content .gitignore
+
+# Ignore cleaned datasets
+/data/cleaned/*
+!/data/cleaned/.gitkeep
+
+# Environment variables
+.env
