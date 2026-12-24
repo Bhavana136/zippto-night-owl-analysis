@@ -2,17 +2,13 @@
 venv/
 __pycache__/
 *.pyc
-
 # Jupyter
 .ipynb_checkpoints/
-
 # Ignore raw datasets
 /data/raw/*
 !/data/raw/.gitkeep
-
 # Ignore cleaned datasets
 /data/cleaned/*
 !/data/cleaned/.gitkeep
-
 # Environment variables
 .env
