@@ -258,3 +258,220 @@ FROM orders
 WHERE status = 'DELIVERED'
 
 GROUP BY period;
+
+
+-- Day vs Night On-Time Delivery Performance
+
+SELECT
+    CASE
+        WHEN CAST(strftime('%H', created_at) AS INTEGER)
+             BETWEEN 0 AND 3
+        THEN 'Night'
+        ELSE 'Day'
+    END AS time_period,
+
+    COUNT(*) AS delivered_orders,
+
+    SUM(
+        CASE
+            WHEN delivered_minutes <= promised_minutes
+            THEN 1
+            ELSE 0
+        END
+    ) AS on_time_orders,
+
+    ROUND(
+        100.0 * SUM(
+            CASE
+                WHEN delivered_minutes <= promised_minutes
+                THEN 1
+                ELSE 0
+            END
+        ) / COUNT(*),
+        2
+    ) AS on_time_percentage
+
+FROM orders
+WHERE status = 'DELIVERED'
+
+GROUP BY time_period
+ORDER BY time_period;
+
+
+-- Q2: Net GMV by city since launch
+
+SELECT
+    city,
+    ROUND(SUM(gmv), 2) AS net_gmv
+FROM orders
+WHERE created_at >= '2026-09-28 00:00:00'
+AND status IN ('DELIVERED', 'REFUNDED')
+GROUP BY city
+ORDER BY net_gmv DESC;
+
+
+
+-- Check refund records
+SELECT *
+FROM orders
+WHERE status = 'REFUNDED'
+LIMIT 5;
+
+
+
+-- Q3: Share of night orders since launch
+
+SELECT
+    COUNT(*) AS total_delivered_orders,
+
+    SUM(
+        CASE
+            WHEN CAST(strftime('%H', created_at) AS INTEGER)
+                 BETWEEN 0 AND 3
+            THEN 1
+            ELSE 0
+        END
+    ) AS night_delivered_orders,
+
+    ROUND(
+        100.0 * SUM(
+            CASE
+                WHEN CAST(strftime('%H', created_at) AS INTEGER)
+                     BETWEEN 0 AND 3
+                THEN 1
+                ELSE 0
+            END
+        ) / COUNT(*), 2
+    ) AS night_order_share_percentage
+
+FROM orders
+WHERE created_at >= '2026-09-28 00:00:00'
+AND status = 'DELIVERED';
+
+
+-- Q4: Average order value, Night vs Day
+
+SELECT
+    CASE
+        WHEN CAST(strftime('%H', created_at) AS INTEGER)
+             BETWEEN 0 AND 3
+        THEN 'Night'
+        ELSE 'Day'
+    END AS time_period,
+
+    COUNT(*) AS delivered_orders,
+
+    ROUND(AVG(gmv), 2) AS average_order_value
+
+FROM orders
+
+WHERE created_at >= '2026-09-28 00:00:00'
+AND status = 'DELIVERED'
+
+GROUP BY time_period
+ORDER BY time_period;
+
+
+-- Q5: On-time delivery percentage since launch
+
+SELECT
+    CASE
+        WHEN CAST(strftime('%H', created_at) AS INTEGER)
+             BETWEEN 0 AND 3
+        THEN 'Night'
+        ELSE 'Day'
+    END AS time_period,
+
+    COUNT(*) AS delivered_orders,
+
+    SUM(
+        CASE
+            WHEN delivered_minutes <= promised_minutes
+            THEN 1
+            ELSE 0
+        END
+    ) AS on_time_orders,
+
+    ROUND(
+        100.0 * SUM(
+            CASE
+                WHEN delivered_minutes <= promised_minutes
+                THEN 1
+                ELSE 0
+            END
+        ) / COUNT(*), 2
+    ) AS on_time_percentage
+
+FROM orders
+WHERE created_at >= '2026-09-28 00:00:00'
+AND status = 'DELIVERED'
+GROUP BY time_period
+ORDER BY time_period;
+
+
+-- Q8: Night repeat rate since launch
+
+WITH customer_night_orders AS (
+    SELECT
+        customer_id,
+        COUNT(*) AS night_orders
+    FROM orders
+    WHERE created_at >= '2026-09-28 00:00:00'
+      AND status = 'DELIVERED'
+      AND CAST(strftime('%H', created_at) AS INTEGER)
+          BETWEEN 0 AND 3
+    GROUP BY customer_id
+)
+
+SELECT
+    COUNT(*) AS night_customers,
+
+    SUM(
+        CASE WHEN night_orders >= 2
+             THEN 1 ELSE 0
+        END
+    ) AS repeat_customers,
+
+    ROUND(
+        100.0 * SUM(
+            CASE WHEN night_orders >= 2
+                 THEN 1 ELSE 0
+            END
+        ) / COUNT(*), 2
+    ) AS night_repeat_rate_percentage
+
+FROM customer_night_orders;
+
+
+-- Q9: Refund rate by Night vs Day since launch
+
+SELECT
+    CASE
+        WHEN CAST(strftime('%H', created_at) AS INTEGER)
+             BETWEEN 0 AND 3
+        THEN 'Night'
+        ELSE 'Day'
+    END AS time_period,
+
+    ROUND(
+        SUM(CASE WHEN status = 'REFUNDED'
+                 THEN -gmv ELSE 0 END), 2
+    ) AS refunded_gmv,
+
+    ROUND(
+        SUM(CASE WHEN status = 'DELIVERED'
+                 THEN gmv ELSE 0 END), 2
+    ) AS gross_gmv,
+
+    ROUND(
+        100.0 * SUM(CASE WHEN status = 'REFUNDED'
+                         THEN -gmv ELSE 0 END)
+        / SUM(CASE WHEN status = 'DELIVERED'
+                   THEN gmv ELSE 0 END), 2
+    ) AS refund_rate_percentage
+
+FROM orders
+WHERE created_at >= '2026-09-28 00:00:00'
+  AND status IN ('DELIVERED', 'REFUNDED')
+GROUP BY time_period
+ORDER BY time_period;

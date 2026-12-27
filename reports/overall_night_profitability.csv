@@ -1,2 +1,2 @@
-delivered_night_orders,net_revenue,total_contribution_margin,contribution_margin_per_order
-29343,3336581.58,-495961.71,-16.9
+delivered_night_orders,net_revenue,packaging_cost,rider_cost,total_store_cost,total_contribution_margin,contribution_margin_per_order
+29343,3336581.57,205401.0,1701894.0,2097600.0,-668313.43,-22.78

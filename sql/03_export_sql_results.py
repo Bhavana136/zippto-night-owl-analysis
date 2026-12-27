@@ -1,81 +1,304 @@
 
 import pandas as pd
 from sqlalchemy import create_engine
+import os
 
-# Connect to SQLite database
+# ==========================================
+# CONNECT TO DATABASE
+# ==========================================
+
 engine = create_engine("sqlite:///data/cleaned/zippto.db")
 
-# Create reports folder if it doesn't exist
-import os
 os.makedirs("reports", exist_ok=True)
 
-# Export night profitability by city
+
+# ==========================================
+# EXPORT CORRECTED NIGHT PROFITABILITY BY CITY
+# Includes zero-order store-nights
+# ==========================================
+
 query_city = """
-SELECT
-   
-    o.city AS city,
-    COUNT(*) AS delivered_orders,
-    ROUND(
-        SUM(0.22 * (gmv - discount) + delivery_fee),
-        2
-    ) AS net_revenue,
-    ROUND(SUM(7), 2) AS packaging_cost,
-    ROUND(SUM(58), 2) AS rider_cost,
-    ROUND(SUM(
-        COALESCE(2300.0 / snc.total_night_orders, 0)
-    ), 2) AS allocated_store_cost
-FROM orders o
-JOIN stores s ON o.store_id = s.store_id
-LEFT JOIN (
+WITH RECURSIVE
+
+date_range(night_date) AS (
+
+    SELECT DATE('2026-09-28')
+
+    UNION ALL
+
+    SELECT DATE(night_date, '+1 day')
+    FROM date_range
+    WHERE night_date < (
+        SELECT DATE(MAX(created_at))
+        FROM orders
+    )
+),
+
+store_nights AS (
+
     SELECT
-        o.store_id,
-        DATE(o.created_at) AS order_date,
-        COUNT(*) AS total_night_orders
+        s.store_id,
+        s.city,
+        d.night_date,
+        2300.0 AS fixed_store_cost
+
+    FROM stores s
+    CROSS JOIN date_range d
+
+    WHERE s.night_enabled = 1
+),
+
+city_store_costs AS (
+
+    SELECT
+        city,
+        SUM(fixed_store_cost) AS total_store_cost
+
+    FROM store_nights
+    GROUP BY city
+),
+
+delivered_night AS (
+
+    SELECT
+        o.*,
+        s.city
+
     FROM orders o
-    JOIN stores s ON o.store_id = s.store_id
+
+    JOIN stores s
+        ON o.store_id = s.store_id
+
     WHERE DATE(o.created_at) >= '2026-09-28'
-      AND CAST(strftime('%H', o.created_at) AS INTEGER) BETWEEN 0 AND 3
-      AND s.night_enabled = 1
-    GROUP BY o.store_id, DATE(o.created_at)
-) snc
-ON o.store_id = snc.store_id
-AND DATE(o.created_at) = snc.order_date
-WHERE DATE(o.created_at) >= '2026-09-28'
-  AND CAST(strftime('%H', o.created_at) AS INTEGER) BETWEEN 0 AND 3
-  AND o.status = 'DELIVERED'
-GROUP BY o.city
-ORDER BY o.city;
+      AND CAST(strftime('%H', o.created_at) AS INTEGER)
+          BETWEEN 0 AND 3
+      AND o.status = 'DELIVERED'
+),
+
+city_economics AS (
+
+    SELECT
+        city,
+
+        COUNT(*) AS delivered_orders,
+
+        SUM(
+            0.22 * (gmv - discount) + delivery_fee
+        ) AS net_revenue,
+
+        SUM(7) AS packaging_cost,
+
+        SUM(58) AS rider_cost
+
+    FROM delivered_night
+
+    GROUP BY city
+)
+
+SELECT
+    ce.city,
+    ce.delivered_orders,
+
+    ROUND(ce.net_revenue, 2) AS net_revenue,
+
+    ROUND(ce.packaging_cost, 2) AS packaging_cost,
+
+    ROUND(ce.rider_cost, 2) AS rider_cost,
+
+    ROUND(csc.total_store_cost, 2) AS total_store_cost,
+
+    ROUND(
+        ce.net_revenue
+        - ce.packaging_cost
+        - ce.rider_cost
+        - csc.total_store_cost,
+        2
+    ) AS total_contribution_margin,
+
+    ROUND(
+        (
+            ce.net_revenue
+            - ce.packaging_cost
+            - ce.rider_cost
+            - csc.total_store_cost
+        ) / ce.delivered_orders,
+        2
+    ) AS contribution_margin_per_order
+
+FROM city_economics ce
+
+JOIN city_store_costs csc
+    ON ce.city = csc.city
+
+ORDER BY ce.city;
 """
 
 df_city = pd.read_sql(query_city, engine)
-df_city["total_contribution_margin"] = (
-    df_city["net_revenue"]
-    - df_city["packaging_cost"]
-    - df_city["rider_cost"]
-    - df_city["allocated_store_cost"]
-)
-df_city["contribution_margin_per_order"] = (
-    df_city["total_contribution_margin"]
-    / df_city["delivered_orders"]
+
+df_city.to_csv(
+    "reports/night_profitability_by_city.csv",
+    index=False
 )
 
-df_city.to_csv("reports/night_profitability_by_city.csv", index=False)
 
-# Export overall night profitability
-df_overall = pd.DataFrame([{
-    "delivered_night_orders": int(df_city["delivered_orders"].sum()),
-    "net_revenue": round(df_city["net_revenue"].sum(), 2),
-    "total_contribution_margin": round(
-        df_city["total_contribution_margin"].sum(), 2
-    ),
-    "contribution_margin_per_order": round(
-        df_city["total_contribution_margin"].sum()
-        / df_city["delivered_orders"].sum(), 2
+
+query_overall = """
+WITH RECURSIVE
+
+date_range(night_date) AS (
+    SELECT DATE('2026-09-28')
+
+    UNION ALL
+
+    SELECT DATE(night_date, '+1 day')
+    FROM date_range
+    WHERE night_date < (
+        SELECT DATE(MAX(created_at))
+        FROM orders
     )
-}])
+),
 
-df_overall.to_csv("reports/overall_night_profitability.csv", index=False)
+store_nights AS (
+    SELECT
+        s.store_id,
+        d.night_date,
+        2300.0 AS fixed_store_cost
+    FROM stores s
+    CROSS JOIN date_range d
+    WHERE s.night_enabled = 1
+),
 
-print("CSV files exported successfully!")
-print(df_city)
-print(df_overall)
+total_store_cost AS (
+    SELECT SUM(fixed_store_cost) AS total_cost
+    FROM store_nights
+),
+
+delivered_night AS (
+    SELECT
+        o.gmv,
+        o.discount,
+        o.delivery_fee
+    FROM orders o
+    WHERE DATE(o.created_at) >= '2026-09-28'
+      AND CAST(strftime('%H', o.created_at) AS INTEGER)
+          BETWEEN 0 AND 3
+      AND o.status = 'DELIVERED'
+)
+
+SELECT
+    COUNT(*) AS delivered_night_orders,
+
+    ROUND(
+        SUM(0.22 * (gmv - discount) + delivery_fee), 2
+    ) AS net_revenue,
+
+    ROUND(SUM(7), 2) AS packaging_cost,
+
+    ROUND(SUM(58), 2) AS rider_cost,
+
+    ROUND(
+        (SELECT total_cost FROM total_store_cost), 2
+    ) AS total_store_cost,
+
+    ROUND(
+        SUM(
+            0.22 * (gmv - discount)
+            + delivery_fee - 7 - 58
+        )
+        - (SELECT total_cost FROM total_store_cost),
+        2
+    ) AS total_contribution_margin,
+
+    ROUND(
+        (
+            SUM(
+                0.22 * (gmv - discount)
+                + delivery_fee - 7 - 58
+            )
+            - (SELECT total_cost FROM total_store_cost)
+        ) / COUNT(*),
+        2
+    ) AS contribution_margin_per_order
+
+FROM delivered_night;
+"""
+
+df_overall = pd.read_sql(query_overall, engine)
+
+df_overall.to_csv(
+    "reports/overall_night_profitability.csv",
+    index=False
+)
+
+
+
+
+
+
+
+
+
+
+# ==========================================
+# EXPORT DAY VS NIGHT DELIVERY PERFORMANCE
+# ==========================================
+
+query_delivery = """
+SELECT
+    CASE
+        WHEN CAST(strftime('%H', created_at) AS INTEGER)
+             BETWEEN 0 AND 3
+        THEN 'Night'
+        ELSE 'Day'
+    END AS time_period,
+
+    COUNT(*) AS delivered_orders,
+
+    SUM(
+        CASE
+            WHEN delivered_minutes <= promised_minutes
+            THEN 1 ELSE 0
+        END
+    ) AS on_time_orders,
+
+    ROUND(
+        100.0 * SUM(
+            CASE
+                WHEN delivered_minutes <= promised_minutes
+                THEN 1 ELSE 0
+            END
+        ) / COUNT(*),
+        2
+    ) AS on_time_percentage
+
+FROM orders
+
+WHERE status = 'DELIVERED'
+
+GROUP BY time_period
+
+ORDER BY time_period;
+"""
+
+df_delivery = pd.read_sql(query_delivery, engine)
+
+df_delivery.to_csv(
+    "reports/day_vs_night_delivery_performance.csv",
+    index=False
+)
+
+
+# ==========================================
+# DISPLAY RESULTS
+# ==========================================
+
+print("\nCorrected Night Profitability by City:")
+print(df_city.to_string(index=False))
+
+print("\nCorrected Overall Night Profitability:")
+print(df_overall.to_string(index=False))
+
+print("\nDay vs Night Delivery Performance:")
+print(df_delivery.to_string(index=False))
+
+print("\nAll CSV reports exported successfully!")
