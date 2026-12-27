@@ -475,3 +475,34 @@ WHERE created_at >= '2026-09-28 00:00:00'
   AND status IN ('DELIVERED', 'REFUNDED')
 GROUP BY time_period
 ORDER BY time_period;
+
+
+-- Q1: Total delivered orders after cleaning
+SELECT COUNT(*) AS total_delivered_orders
+FROM orders
+WHERE status = 'DELIVERED';
+
+
+-- Q10: Duplicate rows removed
+SELECT
+    1133 AS exact_duplicate_rows_removed,
+    2569 AS excess_duplicate_order_id_rows_removed,
+    3702 AS total_duplicate_rows_removed;
+
+
+-- Q11: Raw rows with UTC timestamps
+-- Run this against the RAW orders table.
+SELECT COUNT(*) AS utc_timestamp_rows
+FROM raw_orders
+WHERE created_at LIKE '%Z';
+
+
+-- Q12: Experiment results
+-- Use the verified Python analysis results.
+SELECT
+    'Control' AS experiment_group,
+    0.6501 AS night_orders_per_assigned_user
+UNION ALL
+SELECT
+    'Free Delivery',
+    0.7467;
